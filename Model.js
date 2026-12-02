@@ -117,6 +117,39 @@ function CreateSurfaceData(uSteps, vSteps) {
 }
 
 
+// Sphere that shows where the point light is: a grid of stacks x slices on the angles (theta, phi).
+// It is drawn plain white, so its tangents and texture coordinates stay zero.
+function CreateSphereData(radius, slices, stacks) {
+    let vertices = [], normals = [], indices = [];
+
+    for (let i = 0; i <= stacks; i++) {
+        let theta = Math.PI * i / stacks;               // from one pole to the other
+        for (let j = 0; j <= slices; j++) {
+            let phi = 2 * Math.PI * j / slices;
+            let n = [Math.sin(theta) * Math.cos(phi), Math.sin(theta) * Math.sin(phi), Math.cos(theta)];
+            normals.push(...n);
+            vertices.push(...n.map(a => a * radius));
+        }
+    }
+
+    for (let i = 0; i < stacks; i++) {
+        for (let j = 0; j < slices; j++) {
+            let a = i * (slices + 1) + j;               // vertex (i, j)
+            let b = a + slices + 1;                     // vertex (i + 1, j)
+            indices.push(a, b, a + 1,  a + 1, b, b + 1);
+        }
+    }
+
+    return {
+        vertices:  new Float32Array(vertices),
+        normals:   new Float32Array(normals),
+        tangents:  new Float32Array(normals.length),
+        texCoords: new Float32Array(normals.length / 3 * 2),
+        indices:   new Uint16Array(indices)
+    };
+}
+
+
 // Constructor
 function Model(name) {
     this.name = name;
@@ -127,10 +160,10 @@ function Model(name) {
     this.iIndexBuffer = gl.createBuffer();
     this.count = 0;                             // number of indices
 
-    // Texture identifiers
-    this.idTextureDiffuse  = -1;
-    this.idTextureSpecular = -1;
-    this.idTextureNormal   = -1;
+    // Texture identifiers (null: no texture, as for the light source sphere)
+    this.idTextureDiffuse  = null;
+    this.idTextureSpecular = null;
+    this.idTextureNormal   = null;
 
     this.BufferData = function(data) {
         gl.bindBuffer(gl.ARRAY_BUFFER, this.iVertexBuffer);

@@ -8,17 +8,39 @@ attribute vec3 tangent;
 attribute vec2 tex;
 uniform mat4 ModelViewMatrix;
 uniform mat4 ModelViewProjectionMatrix;
+uniform vec2 scalePoint;    // the point chosen by the user, in texture coordinates
+uniform float scale;        // scale factor of the texture coordinates
 
 varying vec3 vPosition;     // view coordinates
 varying vec3 vNormal;       // view coordinates
 varying vec3 vTangent;      // view coordinates
-varying vec2 vTexCoord;
+varying vec2 vTexCoord;     // scaled texture coordinates
+varying vec2 vFromPoint;    // offset from the point before scaling (to draw the point)
+
+// Matrices for the homogeneous coordinates (s, t, 1).
+// GLSL fills a matrix column by column.
+mat3 Translation(vec2 d) {
+    return mat3(1.0, 0.0, 0.0,
+                0.0, 1.0, 0.0,
+                d.x, d.y, 1.0);
+}
+
+mat3 Scaling(float k) {
+    return mat3(k,   0.0, 0.0,
+                0.0, k,   0.0,
+                0.0, 0.0, 1.0);
+}
 
 void main() {
     vPosition = (ModelViewMatrix * vec4(vertex, 1.0)).xyz;
     vNormal  = (ModelViewMatrix * vec4(normal, 0.0)).xyz;     // ModelView has only rotations and a translation
     vTangent = (ModelViewMatrix * vec4(tangent, 0.0)).xyz;
-    vTexCoord = tex;
+
+    // Scaling around the point: move the point to the origin, scale, move it back
+    mat3 M = Translation(scalePoint) * Scaling(scale) * Translation(-scalePoint);
+    vTexCoord = (M * vec3(tex, 1.0)).xy;
+    vFromPoint = tex - scalePoint;
+
     gl_Position = ModelViewProjectionMatrix * vec4(vertex, 1.0);
 }`;
 
@@ -32,6 +54,7 @@ const fragmentShaderSource = `
 #endif
 
 uniform vec3 lightPosition;     // view coordinates
+uniform bool lightSource;       // true while the sphere of the light source is drawn
 uniform sampler2D iTMU0;        // diffuse texture
 uniform sampler2D iTMU1;        // specular texture
 uniform sampler2D iTMU2;        // normal texture
@@ -40,8 +63,21 @@ varying vec3 vPosition;
 varying vec3 vNormal;
 varying vec3 vTangent;
 varying vec2 vTexCoord;
+varying vec2 vFromPoint;
 
 void main() {
+    // The light source itself is not lit: it is drawn plain white
+    if (lightSource) {
+        gl_FragColor = vec4(1.0, 1.0, 1.0, 1.0);
+        return;
+    }
+
+    // The point itself: a red dot
+    if (length(vFromPoint) < 0.025) {
+        gl_FragColor = vec4(1.0, 0.0, 0.0, 1.0);
+        return;
+    }
+
     // Gram-Schmidt orthogonalization with priority to the tangent:
     // T keeps its direction, the component along T is removed from the normal
     vec3 T = normalize(vTangent);

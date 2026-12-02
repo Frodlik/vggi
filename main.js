@@ -2,8 +2,13 @@
 
 let gl;                         // The webgl context.
 let surface;                    // A surface model
+let lightSphere;                // A small sphere that shows where the point light is
 let shProgram;                  // A shader program
 let spaceball;                  // A SimpleRotator object that lets the user rotate the view by mouse.
+
+let point = { u: 0, v: 0 };     // The point of scaling in the (u, v) space of a patch
+let scale = 1;                  // Scale factor of the texture coordinates
+const STEP = Math.PI / 36;      // The point moves by 5 degrees per key press
 
 
 // Constructor
@@ -30,6 +35,11 @@ function ShaderProgram(name, program) {
     this.iTMU0 = -1;
     this.iTMU1 = -1;
     this.iTMU2 = -1;
+    // Locations of the uniforms with the point of scaling and the scale factor.
+    this.iScalePoint = -1;
+    this.iScale = -1;
+    // Location of the uniform that is true while the light source sphere is drawn.
+    this.iLightSource = -1;
 
     this.Use = function() {
         gl.useProgram(this.prog);
@@ -46,7 +56,7 @@ function draw() {
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     
     /* Set the values of the projection transformation */
-    let projection = m4.perspective(Math.PI/8, 1, 8, 12); 
+    let projection = m4.perspective(Math.PI/6, 1, 7, 13);     // wide enough for the light source to stay in view
     
     /* Get the view matrix from the SimpleRotator object.*/
     let modelView = spaceball.getViewMatrix();
@@ -64,17 +74,34 @@ function draw() {
     gl.uniformMatrix4fv(shProgram.iModelViewMatrix, false, matAccum1 );
     gl.uniformMatrix4fv(shProgram.iModelViewProjectionMatrix, false, modelViewProjection );
 
-    /* The point light moves along a circle around the surface. Its position is
-       multiplied by the same ModelView matrix to get it in view coordinates. */
+    /* The point light moves along a circle around the surface (radius 2.2 at z = 1, it never
+       touches the surface). Its position is multiplied by the same ModelView matrix
+       to get it in view coordinates. */
     let angle = performance.now() / 1000;
-    let lightPosition = [3 * Math.cos(angle), 3 * Math.sin(angle), 1];
+    let lightPosition = [2.2 * Math.cos(angle), 2.2 * Math.sin(angle), 1];
     gl.uniform3fv(shProgram.iLightPosition, m4.transformPoint(matAccum1, lightPosition) );
 
     gl.uniform1i(shProgram.iTMU0, 0);
     gl.uniform1i(shProgram.iTMU1, 1);
     gl.uniform1i(shProgram.iTMU2, 2);
 
+    // The point (u, v) in texture coordinates: s = (u + pi/2) / pi, t = (v + pi/2) / pi
+    let s0 = (point.u + Math.PI / 2) / Math.PI;
+    let t0 = (point.v + Math.PI / 2) / Math.PI;
+    gl.uniform2fv(shProgram.iScalePoint, [s0, t0]);
+    gl.uniform1f(shProgram.iScale, scale);
+
+    gl.uniform1i(shProgram.iLightSource, 0);
     surface.Draw();
+
+    // The light source: a small white sphere moved to lightPosition (the checkbox can hide it)
+    if (document.getElementById("showLight").checked) {
+        let matLight = m4.multiply(matAccum1, m4.translation(...lightPosition));
+        gl.uniformMatrix4fv(shProgram.iModelViewMatrix, false, matLight );
+        gl.uniformMatrix4fv(shProgram.iModelViewProjectionMatrix, false, m4.multiply(projection, matLight) );
+        gl.uniform1i(shProgram.iLightSource, 1);
+        lightSphere.Draw();
+    }
 }
 
 
@@ -96,6 +123,37 @@ function UpdateSurface() {
 }
 
 
+// Reads the scale factor from the slider
+function UpdateScale() {
+    scale = +document.getElementById("scale").value;
+    document.getElementById("scaleValue").textContent = scale.toFixed(2);
+}
+
+
+// Keys A and D move the point along u, keys W and S along v.
+// event.code names the physical key, so it works with any keyboard layout.
+function OnKeyDown(event) {
+    switch (event.code) {
+        case "KeyA": point.u -= STEP; break;
+        case "KeyD": point.u += STEP; break;
+        case "KeyS": point.v -= STEP; break;
+        case "KeyW": point.v += STEP; break;
+        default: return;
+    }
+    // the point stays inside the patch: -pi/2 <= u, v <= pi/2
+    point.u = Math.min(Math.max(point.u, -Math.PI / 2), Math.PI / 2);
+    point.v = Math.min(Math.max(point.v, -Math.PI / 2), Math.PI / 2);
+    ShowPoint();
+}
+
+
+// Shows the coordinates of the point under the sliders
+function ShowPoint() {
+    let text = `u = ${point.u.toFixed(2)}, v = ${point.v.toFixed(2)}`;
+    document.getElementById("pointValue").textContent = text;
+}
+
+
 /* Initialize the WebGL context. Called from init() */
 function initGL() {
     let prog = createProgram( gl, vertexShaderSource, fragmentShaderSource );
@@ -113,6 +171,9 @@ function initGL() {
     shProgram.iTMU0                      = gl.getUniformLocation(prog, "iTMU0");
     shProgram.iTMU1                      = gl.getUniformLocation(prog, "iTMU1");
     shProgram.iTMU2                      = gl.getUniformLocation(prog, "iTMU2");
+    shProgram.iScalePoint                = gl.getUniformLocation(prog, "scalePoint");
+    shProgram.iScale                     = gl.getUniformLocation(prog, "scale");
+    shProgram.iLightSource               = gl.getUniformLocation(prog, "lightSource");
 
     surface = new Model('Surface');
     UpdateSurface();
@@ -120,6 +181,9 @@ function initGL() {
     surface.idTextureDiffuse  = LoadTexture("./textures/diffuse.png");
     surface.idTextureSpecular = LoadTexture("./textures/specular.png");
     surface.idTextureNormal   = LoadTexture("./textures/normal.png");
+
+    lightSphere = new Model('Light');
+    lightSphere.BufferData(CreateSphereData(0.08, 16, 8));
 
     gl.enable(gl.DEPTH_TEST);
 }
@@ -184,6 +248,10 @@ function init() {
     }
 
     spaceball = new TrackballRotator(canvas, null, 0);     // no callback: animate() redraws every frame
+
+    window.addEventListener("keydown", OnKeyDown);
+    UpdateScale();
+    ShowPoint();
 
     animate();
 }
